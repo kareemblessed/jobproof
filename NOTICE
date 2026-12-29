@@ -1,0 +1,11 @@
+AI Connect
+Copyright 2026 TensorPass
+
+This product includes software developed by TensorPass (https://tensorpass.app).
+
+This project, "Is This Job Real?", is derived from examples/nextjs and the
+aiconnect-hardening rateLimit template of https://github.com/tensorpass/aiconnect
+(commit 79b2bab8c31c2f4a7d7b1407c6831016c322077f). The files app/layout.tsx,
+app/page.tsx, app/globals.css, app/api/mcp/route.ts, app/api/mcp/route.test.ts,
+lib/chatPolicy.ts, next.config.ts, package.json and tsconfig.json were modified
+from that example; lib/rateLimit.mjs is unchanged. All other files are new.

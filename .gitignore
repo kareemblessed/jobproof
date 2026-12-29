@@ -1,0 +1,8 @@
+node_modules/
+.next/
+next-env.d.ts
+.vercel/
+# Keys live here and never in git.
+.env*.local
+.env
+*.tsbuildinfo
