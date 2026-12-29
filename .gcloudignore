@@ -1,0 +1,11 @@
+# What `gcloud builds submit` uploads: the same rules as .dockerignore.
+.env
+.env.*
+!.env.example
+*.pem
+.git
+.next
+node_modules
+.vercel
+*.tsbuildinfo
+next-env.d.ts

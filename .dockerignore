@@ -1,0 +1,11 @@
+# Never send secrets or local builds into the image.
+.env
+.env.*
+!.env.example
+*.pem
+.git
+.next
+node_modules
+.vercel
+*.tsbuildinfo
+next-env.d.ts

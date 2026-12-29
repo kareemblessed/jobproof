@@ -1,0 +1,11 @@
+# Builds the image with the public site key and pushes it to Artifact Registry.
+# gcloud builds submit --config cloudbuild.yaml --substitutions=_IMAGE=...,_SITE_KEY=...
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ['build', '--build-arg', 'NEXT_PUBLIC_TENSORPASS_SITE_KEY=${_SITE_KEY}', '-t', '${_IMAGE}', '.']
+images: ['${_IMAGE}']
+substitutions:
+  _SITE_KEY: ''
+  _IMAGE: ''
+options:
+  logging: CLOUD_LOGGING_ONLY

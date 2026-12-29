@@ -20,9 +20,9 @@ import { buildReport } from '../../../lib/checks/score.ts';
 import { verifyTicket } from '../../../lib/net/linkTicket.ts';
 import { SEARCH_KINDS, searchWeb } from '../../../lib/checks/search.ts';
 import { readWebsite } from '../../../lib/checks/website.ts';
-import { createRateLimit, tooManyRequests, visitorAddress } from '../../../lib/rateLimit.mjs';
+import { createRateLimit, requestVisitor, tooManyRequests } from '../../../lib/rateLimit.mjs';
 
-// Give a long score_report the time its lookups need on Vercel.
+// Give a long score_report the time its lookups need (Cloud Run's request timeout is set to match).
 export const maxDuration = 60;
 
 // The longest message is 8,000 characters, which JSON can write in up to six bytes each.
@@ -188,8 +188,8 @@ function investigatorServer(visitor: string): McpServer {
 }
 
 export async function POST(request: Request): Promise<Response> {
-  // X-Real-IP is the header Vercel overwrites with the visitor's address. Behind another proxy, name its header.
-  const visitor = visitorAddress(request.headers, 'x-real-ip');
+  // On Cloud Run, the address Google's front end appended to X-Forwarded-For (see requestVisitor).
+  const visitor = requestVisitor(request.headers);
   const allowed = rateLimit(visitor);
   if (!allowed.ok) {
     return tooManyRequests(allowed.retryAfterSeconds);

@@ -26,6 +26,8 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: import.meta.dirname,
   serverExternalPackages: ['undici'],
   poweredByHeader: false,
+  // A self-contained server for the container image (see Dockerfile).
+  output: 'standalone',
   async headers() {
     return [{
       source: '/:path*',

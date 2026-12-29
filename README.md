@@ -38,7 +38,8 @@ which runs TypeScript directly). `npm run typecheck` runs `tsc`.
 | `TAVILY_API_KEY` | **secret**, server only | The [Tavily](https://tavily.com) search key used by `search_web` and `score_report`. Without it every web search is reported as unknown. |
 | `LINK_TICKET_SECRET` | **secret**, server only, optional | Signs job link tickets. When unset, a key derived from `TAVILY_API_KEY` is used; with neither, a random key per server process, which suits local use only. |
 
-Both live in `.env.local`, which `.gitignore` keeps out of git. Next.js inlines only `NEXT_PUBLIC_` variables into the
+Locally they live in `.env.local`, which `.gitignore` keeps out of git; in production the secrets come from Secret
+Manager (see [Deploy](#deploy-to-google-cloud-run)). Next.js inlines only `NEXT_PUBLIC_` variables into the
 browser bundle, so the Tavily key never reaches it. It is read at call time in `lib/checks/search.ts`, sent only in the
 `Authorization` header to `api.tavily.com`, and never written to a result, a log or an error.
 
@@ -175,7 +176,7 @@ A lookup that fails adds nothing and is listed under Unknown.
 - **Exfiltration:** tools that reach a domain use only its registrable domain and fixed paths, so nothing the model
   writes can travel out in a subdomain or a path.
 - **Limits:** 60 requests a minute per visitor address, plus 20 lookups a minute (tools that reach other servers). A
-  timeout on every request (5 to 12 s). A body cap on every response (64 to 512 KB). A 60-second function maximum.
+  timeout on every request (5 to 12 s). A body cap on every response (64 to 512 KB). A 60-second request maximum.
 - **Secrets:** see [Environment](#environment). Error messages are fixed strings. Tavily's error bodies are not
   passed on.
 - **No storage:** the server keeps nothing. No database, no logs of messages, no cache.
@@ -214,38 +215,57 @@ limits. `compare_domains` and `search_web.companyDomain` fetch nothing.
 - **Lookalike list.** Lookalikes are checked against the official domain found by search, other domains in the same
   message, and a built-in list of about 60 brands. A company that is not on the list and not found by search cannot
   be compared.
-- **Rate limits are per process.** The counters live in memory. On Vercel each instance counts on its own, so the
-  effective limit is higher under load. Use a shared store such as Upstash Redis for a strict limit.
+- **Rate limits are per process.** The counters live in memory, so each Cloud Run instance counts on its own: with
+  `--max-instances 2`, a visitor gets at most twice the limit. Use a shared store such as Redis for a strict limit.
 - **The conversation lives in the browser.** The server stores nothing, but AI Connect keeps the chat in the tab's
   `sessionStorage` for the visit, so the next page can resume it. New chat, closing the tab or signing out clears it.
   The visitor's AI provider receives the message, since the answer runs on their account.
 - **Steps.** The chat loop allows a limited number of tool rounds per question. The prompt batches calls, and
   `score_report` re-runs everything, so a short loop still produces a full report.
 
-## Deploy to Vercel
+## Deploy to Google Cloud Run
 
-1. Put the project in a Git repository and push it to GitHub, GitLab or Bitbucket. `.env.local` stays out of git.
-2. At https://vercel.com/new, import the repository. Vercel detects Next.js. Keep the default build command
-   (`next build`) and output settings.
-3. Under **Settings → Environment Variables**, add:
-   - `TAVILY_API_KEY`: your Tavily key. Mark it **Sensitive** and scope it to Production (and Preview if you want
-     search there).
-   - `NEXT_PUBLIC_TENSORPASS_SITE_KEY`: your `tpk_...` key. It is public.
-   - `LINK_TICKET_SECRET` (optional): a long random string, such as `openssl rand -base64 32`. Mark it Sensitive.
-4. Deploy. Next.js inlines `NEXT_PUBLIC_` values at build time, so redeploy after changing the site key.
-5. Create or reuse the site key for the production domain (`npx @tensorpass/aiconnect site-key your-domain.com`), add
-   `public/.well-known/tensorpass-site.txt` with `tensorpass-key=<key>`, and redeploy. Check
-   `https://your-domain.com/.well-known/tensorpass-site.txt`.
-6. Optional: under **Settings → Functions**, the MCP route already exports `maxDuration = 60`. On the Hobby plan, check
-   that your plan allows it.
-7. Check it: open the site, run the "Obvious scam" sample, and confirm the report card shows High risk with sources.
-   Try a job link from a public job board too, then run the pen test's `--mcp` mode against `https://your-domain.com/api/mcp`.
+The image is a Next.js standalone server (`output: 'standalone'`, `Dockerfile`). Secrets never enter the code or the
+image: Cloud Run passes them from Secret Manager at run time. `.dockerignore` and `.gcloudignore` keep every `.env*`
+file but `.env.example` out of the upload, and the Dockerfile deletes any env file the build could copy.
 
-With the CLI instead: `npm i -g vercel`, `vercel link`, `vercel env add TAVILY_API_KEY production`,
-`vercel env add NEXT_PUBLIC_TENSORPASS_SITE_KEY production`, then `vercel --prod`.
+```bash
+PROJECT=your-project REGION=us-central1 SERVICE=jobproof
+gcloud config set project $PROJECT
+gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com
 
-Vercel sets `X-Real-IP`, which the rate limit reads. Behind another proxy, change the header name in
-`app/api/mcp/route.ts`.
+# Secrets, read from stdin so they never appear in the shell history.
+printf %s "$TAVILY_API_KEY" | gcloud secrets create tavily-api-key --data-file=-
+openssl rand -base64 48 | tr -d '\n' | gcloud secrets create link-ticket-secret --data-file=-
+
+# A service account that can read those two secrets and nothing else.
+gcloud iam service-accounts create jobproof-run
+SA=jobproof-run@$PROJECT.iam.gserviceaccount.com
+for s in tavily-api-key link-ticket-secret; do
+  gcloud secrets add-iam-policy-binding $s --member=serviceAccount:$SA --role=roles/secretmanager.secretAccessor
+done
+
+# Build with the public site key (NEXT_PUBLIC_ values are compiled into the browser bundle).
+gcloud artifacts repositories create jobproof --repository-format=docker --location=$REGION
+IMAGE=$REGION-docker.pkg.dev/$PROJECT/jobproof/web:$(git rev-parse --short HEAD)
+gcloud builds submit --config cloudbuild.yaml --substitutions=_IMAGE=$IMAGE,_SITE_KEY=tpk_...
+
+gcloud run deploy $SERVICE --image $IMAGE --region $REGION --service-account $SA --allow-unauthenticated \
+  --set-secrets TAVILY_API_KEY=tavily-api-key:latest,LINK_TICKET_SECRET=link-ticket-secret:latest \
+  --max-instances 2 --min-instances 0 --concurrency 40 --cpu 1 --memory 512Mi --timeout 60
+```
+
+- **Cost:** `--max-instances 2` caps the bill and the per-process rate limits (at most 2 times the limit per visitor).
+  `--min-instances 0` scales to zero when idle.
+- **Visitor address:** on Cloud Run (`K_SERVICE` is set), the rate limit reads the address Google's front end appends
+  to `X-Forwarded-For`, the rightmost entry. Entries a visitor writes sit to its left and are ignored, as is
+  `X-Real-IP`. Behind an external load balancer, set `TRUSTED_PROXY_HOPS=2`; behind another proxy, set
+  `CLIENT_IP_HEADER` to the header it overwrites (`lib/rateLimit.mjs`).
+- **Site key:** create it for the service's domain (`npx @tensorpass/aiconnect site-key <host>`), put
+  `tensorpass-key=<key>` in `public/.well-known/tensorpass-site.txt`, build again with `_SITE_KEY` and redeploy.
+  Check `https://<host>/.well-known/tensorpass-site.txt`.
+- **Check it:** open the site, run the "Obvious scam" sample and confirm the report card shows High risk with
+  sources. Try a job link from a public job board, then run the pen test's `--mcp` mode against `https://<host>/api/mcp`.
 
 ## Files
 

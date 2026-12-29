@@ -3,13 +3,13 @@
 
 import { BlockedRequestError } from '../../../lib/net/safeFetch.ts';
 import { issueTicket } from '../../../lib/net/linkTicket.ts';
-import { createRateLimit, visitorAddress } from '../../../lib/rateLimit.mjs';
+import { createRateLimit, requestVisitor } from '../../../lib/rateLimit.mjs';
 
 const limit = createRateLimit({ limit: 20, windowMs: 60_000 });
 const MAX_BODY = 4_096;
 
 export async function POST(request: Request): Promise<Response> {
-  if (!limit(visitorAddress(request.headers, 'x-real-ip')).ok) {
+  if (!limit(requestVisitor(request.headers)).ok) {
     return Response.json({ error: 'Too many links. Wait a minute and try again.' }, { status: 429 });
   }
   const body = await request.text();
